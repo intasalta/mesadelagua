@@ -1,0 +1,62 @@
+name: Actualizar datos y fotos desde Kobo
+
+on:
+  schedule:
+    # Cada 1 hora durante horario laboral (08:00 a 20:59 ART = 11:00 a 23:59 UTC)
+    - cron: "0 11-23 * * *"
+    # Dos veces por la madrugada por si hubo cargas tardías
+    - cron: "0 3,7 * * *"
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: "Forzar regeneración del JSON (las fotos ya descargadas no se rebajan)"
+        type: boolean
+        default: false
+      refresh_photos:
+        description: "Volver a descargar y recomprimir todas las fotos desde Kobo"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-mesa-agua
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "scripts/requirements.txt"
+
+      - name: Instalar dependencias mínimas
+        run: pip install -r scripts/requirements.txt
+
+      - name: Sincronizar Kobo -> JSON / KML / Fotos optimizadas
+        env:
+          KOBO_TOKEN: ${{ secrets.KOBO_TOKEN }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild || 'false' }}
+          REFRESH_PHOTOS: ${{ inputs.refresh_photos || 'false' }}
+        run: python scripts/sync_kobo.py
+
+      - name: Guardar cambios en el repositorio
+        run: |
+          if [ -n "$(git status --porcelain site/data)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add site/data
+            git commit -m "data: actualización automática Mesa del Agua ($(date -u '+%Y-%m-%d %H:%M UTC'))"
+            git push
+          else
+            echo "Sin cambios en datos ni fotos. No se crea commit."
+          fi
